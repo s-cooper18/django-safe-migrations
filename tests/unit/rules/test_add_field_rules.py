@@ -6,12 +6,14 @@ import uuid
 import django
 import pytest
 from django.db import migrations, models
+from django.db.models import functions
 from django.utils import timezone
 
 from django_safe_migrations.rules.add_field import (
     AddFieldWithDefaultRule,
     AddStoredGeneratedFieldRule,
     ExpensiveDefaultCallableRule,
+    NotNullWithoutDbDefaultRule,
     NotNullWithoutDefaultRule,
     PreferBigIntRule,
     PreferIdentityRule,
@@ -26,9 +28,22 @@ def renow_something():
     return "value"
 
 
-def _with_db_default(field):
+def _with_static_db_default(field):
     """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
-    field.db_default = 0  # Any value other than NOT_PROVIDED
+    field.db_default = 0  # Any static value other than NOT_PROVIDED
+    return field
+
+
+def _with_python_func_db_default(field):
+    """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
+    field.db_default = timezone.now  # Any Python function
+    field.default = timezone.now
+    return field
+
+
+def _with_db_function_db_default(field):
+    """Return ``field`` with ``db_default`` set, as Django 5.0+ allows."""
+    field.db_default = functions.Random
     return field
 
 
@@ -50,6 +65,10 @@ def _add_generated_field(db_persist):
 
 NEEDS_DJANGO_50 = pytest.mark.skipif(
     django.VERSION < (5, 0), reason="GeneratedField requires Django 5.0+"
+)
+
+NEEDS_BEFORE_DJANGO_50 = pytest.mark.skipif(
+    django.VERSION >= (5, 0), reason="Test case only relevant for Django <5.0"
 )
 
 SM001_CASES = [
@@ -149,6 +168,15 @@ SM001_CASES = [
             field=models.UUIDField(default=uuid.uuid4),
         ),
     ),
+    fires(
+        "detects_uuidfield_with_python_func_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=models.UUIDField(db_default=uuid.uuid4),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
     silent(
         "allows_nullable_uuidfield",
         migrations.AddField(
@@ -170,8 +198,9 @@ SM001_CASES = [
         migrations.AddField(
             model_name="user",
             name="count",
-            field=_with_db_default(models.IntegerField()),
+            field=_with_static_db_default(models.IntegerField()),
         ),
+        marks=NEEDS_DJANGO_50,
     ),
 ]
 
@@ -531,7 +560,7 @@ SM033_CASES = [
         migrations.AddField(
             model_name="user",
             name="count",
-            field=_with_db_default(models.IntegerField(default=0)),
+            field=_with_static_db_default(models.IntegerField(default=0)),
         ),
     ),
 ]
@@ -653,3 +682,184 @@ SM041_CASES = [
 def test_sm041(operation, expected, contains, ctx):
     """SM041 (AddStoredGeneratedFieldRule)."""
     assert_case(AddStoredGeneratedFieldRule, operation, expected, contains, ctx)
+
+
+SM051_CASES = [
+    silent(
+        "allows_manytomany_field",
+        migrations.AddField(
+            model_name="user", name="friends", field=models.ManyToManyField("self")
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_generated_field",
+        _add_generated_field(db_persist=True),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_nullable_field",
+        migrations.AddField(
+            model_name="user",
+            name="nickname",
+            field=models.CharField(max_length=255, null=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_allows_field_with_default_without_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="status",
+            field=models.CharField(max_length=50, default="active"),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_field_with_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="status",
+            field=models.CharField(max_length=50, db_default="active"),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_field_with_default_and_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="status",
+            field=models.CharField(
+                max_length=50, default="active", db_default="active"
+            ),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_auto_field",
+        migrations.AddField(
+            model_name="user",
+            name="id",
+            field=models.AutoField(primary_key=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_bigauto_field",
+        migrations.AddField(
+            model_name="user",
+            name="id",
+            field=models.BigAutoField(primary_key=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_boolean_with_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="is_active",
+            field=models.BooleanField(db_default=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_boolean_with_default_and_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="is_active",
+            field=models.BooleanField(default=True, db_default=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_boolean_without_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="is_active",
+            field=models.BooleanField(default=True),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_nullable_foreign_key",
+        migrations.AddField(
+            model_name="article",
+            name="author",
+            field=models.ForeignKey(
+                to="auth.User",
+                on_delete=models.SET_NULL,
+                null=True,
+            ),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_uuidfield_with_uuid4_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=models.UUIDField(default=uuid.uuid4),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_uuidfield_using_python_callable_for_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_python_func_db_default(models.UUIDField()),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_uuidfield_using_db_function_for_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="uuid",
+            field=_with_db_function_db_default(models.UUIDField()),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_field_without_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="count",
+            field=models.IntegerField(default=1),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    silent(
+        "allows_field_without_db_default_django_before_5",
+        migrations.AddField(
+            model_name="user",
+            name="count",
+            field=models.IntegerField(default=1),
+        ),
+        marks=NEEDS_BEFORE_DJANGO_50,
+    ),
+    silent(
+        "allows_field_with_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="count",
+            field=_with_static_db_default(models.IntegerField()),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+    fires(
+        "detects_field_with_non_static_db_default",
+        migrations.AddField(
+            model_name="user",
+            name="count",
+            field=_with_python_func_db_default(models.IntegerField()),
+        ),
+        marks=NEEDS_DJANGO_50,
+    ),
+]
+
+
+@pytest.mark.parametrize("operation,expected,contains,ctx", SM051_CASES)
+def test_sm051(operation, expected, contains, ctx):
+    """SM051 (NotNullWithoutDbDefaultRule)."""
+    assert_case(NotNullWithoutDbDefaultRule, operation, expected, contains, ctx)
