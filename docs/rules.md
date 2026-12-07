@@ -1978,6 +1978,25 @@ deadlock risk.
 
 ______________________________________________________________________
 
+## SM051: recommend_db_default
+
+| Property      | Value          |
+| ------------- | -------------- |
+| **Rule ID**   | SM051          |
+| **Severity**  | INFO           |
+| **Category**  | schema-changes |
+| **Databases** | All            |
+
+### What it detects
+
+TODO
+
+### Why it matters
+
+TODO
+
+______________________________________________________________________
+
 ## SM042: alter_composite_primary_key
 
 | Field         | Value |
